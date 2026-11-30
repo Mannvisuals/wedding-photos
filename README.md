@@ -30,7 +30,7 @@ python build_site.py --db faces.db --out ../site --code <access code>
 Then commit `site/` and publish it to the `gh-pages` branch.
 
 ## Tuning
-In `build_site.py`, `--threshold` (default 0.36) controls how strict matching is.
+In `build_site.py`, `--threshold` (default 0.48) and `--maybe` (default 0.37) controls how strict matching is.
 Lower it to show more photos, raise it if guests see photos of other people.
 
 Face models: [InsightFace](https://github.com/deepinsight/insightface) (non-commercial use).

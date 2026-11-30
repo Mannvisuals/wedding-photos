@@ -54,7 +54,8 @@ def main():
     ap.add_argument("--db", default="faces.db")
     ap.add_argument("--out", default="../site")
     ap.add_argument("--code", required=True)
-    ap.add_argument("--threshold", type=float, default=0.36)
+    ap.add_argument("--threshold", type=float, default=0.48)
+    ap.add_argument("--maybe", type=float, default=0.37, help="weaker matches shown as 'Might be you'")
     a = ap.parse_args()
 
     db = sqlite3.connect(a.db)
@@ -91,7 +92,7 @@ def main():
         sizes.append(len(sel))
 
     meta = {
-        "v": 1, "threshold": a.threshold, "nlist": nlist, "nprobe": min(nlist, 10),
+        "v": 1, "threshold": a.threshold, "maybe": a.maybe, "nlist": nlist, "nprobe": min(nlist, 20),
         "scale": scale, "photos": files,
         "centroids": base64.b64encode(cent.astype(np.float32).tobytes()).decode(),
     }

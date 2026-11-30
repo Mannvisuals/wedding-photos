@@ -6,7 +6,7 @@ const ZIP_BATCH = 40;
 
 let key = null, meta = null, centroids = null, modelsReady = null;
 const cellCache = new Map();
-let results = [];
+let results = [], maybe = [], shown = [];
 
 // ---------- crypto: everything in data/ is AES-GCM encrypted with a key from the access code
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -76,9 +76,12 @@ async function search(q) {
     for (let i = 0; i < 512; i++) q2[i] /= n;
     hits = hits.concat(await scoreAll(q2));
   }
+  const M = meta.maybe ?? T;  // weaker matches shown separately as "Might be you"
   const best = new Map();
-  for (const h of hits) if (h.score >= T && h.score > (best.get(h.photo) ?? 0)) best.set(h.photo, h.score);
-  return [...best.keys()].sort((a, b) => a - b).map(i => meta.photos[i]);  // photos are pre-sorted by event
+  for (const h of hits) if (h.score >= M && h.score > (best.get(h.photo) ?? 0)) best.set(h.photo, h.score);
+  const ids = [...best.keys()].sort((a, b) => a - b);  // photos are pre-sorted by event
+  return { sure: ids.filter(i => best.get(i) >= T).map(i => meta.photos[i]),
+           maybe: ids.filter(i => best.get(i) < T).map(i => meta.photos[i]) };
 }
 
 // ---------- UI
@@ -135,38 +138,51 @@ async function onSelfie(e) {
     const face = faces.reduce((a, b) => (rank(b) > rank(a) ? b : a));
     const q = await embed(img, face);
     setStatus("Searching all the photos…");
-    results = await search(q);
+    ({ sure: results, maybe } = await search(q));
     render();
-    setStatus(results.length ? "" : "We couldn't find you yet. Try another selfie: face the light, no sunglasses.");
+    setStatus(results.length || maybe.length ? "" : "We couldn't find you yet. Try another selfie: face the light, no sunglasses.");
   } catch (err) { setStatus(err.message || "Something went wrong, please try again."); console.error(err); }
   $("pick-label").textContent = "📷 Try another selfie";
   $("pick").classList.remove("busy");
 }
 
-function render() {
+function grouped(list) {
   const groups = new Map();
-  for (const p of results) {
+  for (const p of list) {
     const ev = p[2].split("/")[0] || "Photos";
     if (!groups.has(ev)) groups.set(ev, []);
     groups.get(ev).push(p);
   }
-  const order = [...groups.keys()].sort((a, b) =>
-    (EVENT_ORDER.indexOf(a) + 1 || 99) - (EVENT_ORDER.indexOf(b) + 1 || 99));
-  $("count").textContent = `We found you in ${results.length} photo${results.length === 1 ? "" : "s"}`;
-  $("grid").innerHTML = order.map(ev => `
-    <h2>${ev} <span>${groups.get(ev).length}</span></h2>
-    <div class="grid">${groups.get(ev).map(p =>
-      `<img loading="lazy" referrerpolicy="no-referrer" src="${thumb(p[0])}" data-id="${p[0]}" alt="">`).join("")}</div>`).join("");
+  return [...groups.entries()].sort((a, b) =>
+    (EVENT_ORDER.indexOf(a[0]) + 1 || 99) - (EVENT_ORDER.indexOf(b[0]) + 1 || 99));
+}
+
+const tile = p => `<img loading="lazy" referrerpolicy="no-referrer" src="${thumb(p[0])}" data-id="${p[0]}" alt="">`;
+
+function render() {
+  const sure = grouped(results), weak = grouped(maybe);
+  shown = [...sure.flatMap(g => g[1]), ...weak.flatMap(g => g[1])];  // lightbox order = page order
+  $("count").textContent = results.length
+    ? `We found you in ${results.length} photo${results.length === 1 ? "" : "s"}`
+    : "No sure matches, but these might be you";
+  $("grid").innerHTML = sure.map(([ev, list]) => `
+    <h2>${ev} <span>${list.length}</span></h2>
+    <div class="grid">${list.map(tile).join("")}</div>`).join("") + (maybe.length ? `
+    <details class="maybe" ${results.length ? "" : "open"}>
+      <summary>Might be you <span>${maybe.length} more photo${maybe.length === 1 ? "" : "s"} (blurry or side-on, less sure)</span></summary>
+      ${weak.map(([ev, list]) => `<h3>${ev} <span>${list.length}</span></h3><div class="grid">${list.map(tile).join("")}</div>`).join("")}
+    </details>` : "");
   const batches = Math.ceil(results.length / ZIP_BATCH);
   $("zips").innerHTML = Array.from({ length: batches }, (_, i) =>
     `<button class="btn secondary" data-batch="${i}">Download ${batches > 1 ? `part ${i + 1} of ${batches}` : "all"}</button>`).join("");
-  $("results").hidden = results.length === 0;
+  $("zips").hidden = results.length === 0;
+  $("results").hidden = results.length + maybe.length === 0;
 }
 
 let lbIndex = 0;
 function openLightbox(i) {
-  lbIndex = (i + results.length) % results.length;
-  const id = results[lbIndex][0];
+  lbIndex = (i + shown.length) % shown.length;
+  const id = shown[lbIndex][0];
   $("lbimg").src = large(id);
   $("lbdl").href = original(id);
   $("lbdrive").href = `https://drive.google.com/file/d/${id}/view`;
@@ -238,7 +254,7 @@ $("code-form").onsubmit = onCode;
 $("file").onchange = onSelfie;
 $("grid").onclick = e => {
   const id = e.target.dataset?.id;
-  if (id) openLightbox(results.findIndex(p => p[0] === id));
+  if (id) openLightbox(shown.findIndex(p => p[0] === id));
 };
 $("zips").onclick = e => { const b = e.target.closest("button"); if (b) downloadBatch(b, +b.dataset.batch); };
 $("lbclose").onclick = () => ($("lb").hidden = true);
