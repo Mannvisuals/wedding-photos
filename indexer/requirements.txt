@@ -1,0 +1,7 @@
+insightface
+onnxruntime
+numpy
+pillow
+pillow-heif
+requests
+cryptography
