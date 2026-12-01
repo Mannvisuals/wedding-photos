@@ -84,6 +84,42 @@ async function search(q) {
            maybe: ids.filter(i => best.get(i) < T).map(i => meta.photos[i]) };
 }
 
+// ---------- remember the face on this phone (never sent anywhere)
+const FACE_KEY = "wedding-face";
+function saveFace(q, avatar) {
+  try {
+    const b = new Uint8Array(Float32Array.from(q).buffer);
+    let bin = ""; for (const x of b) bin += String.fromCharCode(x);
+    localStorage.setItem(FACE_KEY, JSON.stringify({ q: btoa(bin), avatar }));
+  } catch {}
+}
+function loadFace() {
+  try {
+    const f = JSON.parse(localStorage.getItem(FACE_KEY));
+    if (!f?.q) return null;
+    return { q: new Float32Array(Uint8Array.from(atob(f.q), c => c.charCodeAt(0)).buffer), avatar: f.avatar };
+  } catch { return null; }
+}
+function forgetFace() {
+  try { localStorage.removeItem(FACE_KEY); } catch {}
+  results = []; maybe = []; $("results").hidden = true; $("preview").hidden = true;
+  $("forget").hidden = true; $("pick-label").textContent = "📷 Take a selfie";
+  setStatus("Done. Your face is no longer saved on this phone.");
+  if (!modelsReady) startModels();
+}
+function faceAvatar(img, face) {  // small round-photo thumbnail for "welcome back"
+  const [x1, y1, x2, y2] = face.box, m = (x2 - x1) * 0.35, s = Math.max(x2 - x1, y2 - y1) + 2 * m;
+  const c = document.createElement("canvas"); c.width = c.height = 96;
+  c.getContext("2d").drawImage(img, (x1 + x2) / 2 - s / 2, (y1 + y2) / 2 - s / 2, s, s, 0, 0, 96, 96);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+
+async function showResultsFor(q) {
+  setStatus("Searching all the photos…");
+  ({ sure: results, maybe } = await search(q));
+  render();
+}
+
 // ---------- UI
 const thumb = id => `https://lh3.googleusercontent.com/d/${id}=s500`;
 const large = id => `https://lh3.googleusercontent.com/d/${id}=s2000`;
@@ -105,6 +141,13 @@ async function onCode(e) {
     await unlock(code);
     try { localStorage.setItem("wedding-code", code); } catch {}
     showStep("step-selfie");
+    const saved = loadFace();
+    if (saved) {
+      if (saved.avatar) { $("preview").src = saved.avatar; $("preview").hidden = false; }
+      $("forget").hidden = false; $("pick-label").textContent = "📷 Take a new selfie";
+      await showResultsFor(saved.q);
+      setStatus(results.length || maybe.length ? "Welcome back! Here are your photos." : "");
+    } else if (!modelsReady) startModels();
   } catch (err) { $("code-err").textContent = err.message; }
   $("code-btn").disabled = false;
 }
@@ -137,9 +180,8 @@ async function onSelfie(e) {
     const rank = f => (f.box[2] - f.box[0]) * (f.box[3] - f.box[1]) * f.score ** 2;
     const face = faces.reduce((a, b) => (rank(b) > rank(a) ? b : a));
     const q = await embed(img, face);
-    setStatus("Searching all the photos…");
-    ({ sure: results, maybe } = await search(q));
-    render();
+    if ($("remember").checked) { saveFace(q, faceAvatar(img, face)); $("forget").hidden = false; }
+    await showResultsFor(q);
     setStatus(results.length || maybe.length ? "" : "We couldn't find you yet. Try another selfie: face the light, no sunglasses.");
   } catch (err) { setStatus(err.message || "Something went wrong, please try again."); console.error(err); }
   $("pick-label").textContent = "📷 Try another selfie";
@@ -276,7 +318,8 @@ $("lb").addEventListener("touchend", e => {
   touchX = null;
 });
 
-startModels();  // start downloading the face model right away
+if (!loadFace()) startModels();  // returning visitors don't need the model at all
+$("forget").onclick = forgetFace;
 let saved = null;
 try { saved = localStorage.getItem("wedding-code"); } catch {}
 const fromUrl = new URLSearchParams(location.search).get("code");
